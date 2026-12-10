@@ -187,7 +187,8 @@ void main() {
   float a = d * uAlpha;
   gl_FragColor = vec4(col * a, a);
 }`;
-  const cloudGL = (() => {
+  let cloudGL; // made the first time the painting needs it
+  const makeCloudGL = () => {
     if (new URLSearchParams(location.search).has('puffs')) return null;
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl', { premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
@@ -212,7 +213,16 @@ void main() {
     const u = {};
     for (const k of ['uRes', 'uDrift', 'uEvo', 'uSun', 'uSpan', 'uAspect', 'uHorizon', 'uCover', 'uGlowAmt', 'uAlpha', 'uLit', 'uShade', 'uGlow']) u[k] = gl.getUniformLocation(prog, k);
     return { c, gl, u, drift: Math.random() * 289, evo: 0 };
-  })();
+  };
+  const sizeCloudGL = () => {
+    if (!cloudGL || !W) return;
+    cloudGL.c.width = Math.round(clamp(W * 0.4, 160, 560));
+    cloudGL.c.height = Math.round(cloudGL.c.width * H * CLOUD_SPAN / W);
+  };
+  const paintedClouds = () => {
+    if (cloudGL === undefined) { cloudGL = makeCloudGL(); sizeCloudGL(); }
+    return cloudGL;
+  };
 
   const flies = Array.from({ length: 28 }, () => ({ x: rnd(), y: 0.8 + rnd() * 0.18, a: rnd() * TAU, sp: 0.01 + rnd() * 0.02, ph: rnd() * TAU, f: 0.6 + rnd() * 1.2 }));
   const flySprite = document.createElement('canvas');
@@ -322,6 +332,8 @@ void main() {
 
   let flash = 0, flicker = 0, bolt = null, strikeT = rand(2, 5);
   function strike() {
+    // in the world a strike is a light in the cloud some way off, not a line on the screen
+    if (worldLive) { world.strike(rand(1.2, 9), rand(0.5, 1)); return; }
     let x = rand(W * 0.15, W * 0.9), y = H * rand(0.04, 0.12);
     const pts = [[x, y]], yEnd = H * rand(0.55, 0.78);
     while (y < yEnd) { y += rand(12, 34); x += rand(-22, 22); pts.push([x, y]); }
@@ -636,60 +648,148 @@ void main() {
     ctx.drawImage(c, 0, 0, W, H * CLOUD_SPAN);
   }
 
-  function render(h, dt, T) {
+  // The same day worked out in three dimensions (world.js), where the graphics chip is up to it.
+  // It takes over the sky and the sea; the beach in front stays painted, on this canvas, over it.
+  // Until it's ready, and wherever it can't be done, everything below is painted as it always was.
+  const world = window.Daybook3D ? window.Daybook3D.create(canvas) : null;
+  let three = 0;        // how far the painted sky has given way to it, 0..1
+  let painted = false;  // the painted sky has been on screen
+  let worldLive = false;
+
+  // stars that fall, for whoever has the sky
+  function shootingStars(starVis, dt) {
+    if (!reduce && starVis > 0.7 && Math.random() < dt / 6) {
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      shooters.push({ x: rand(0.1, 0.9) * W, y: rand(0.05, 0.4) * H, vx: dir * rand(500, 800), vy: rand(180, 320), life: 0, max: rand(0.5, 0.9) });
+    }
+    for (let i = shooters.length - 1; i >= 0; i--) {
+      const s = shooters[i];
+      s.life += dt;
+      if (s.life > s.max) { shooters.splice(i, 1); continue; }
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      const a = Math.sin(Math.PI * s.life / s.max) * starVis;
+      const sp = Math.hypot(s.vx, s.vy), tx = s.x - s.vx / sp * 90, ty = s.y - s.vy / sp * 90;
+      const g = ctx.createLinearGradient(s.x, s.y, tx, ty);
+      g.addColorStop(0, `rgba(255,255,255,${a.toFixed(2)})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = g; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(tx, ty); ctx.stroke();
+    }
+  }
+
+  // a sailboat working along the horizon; after dark, just its masthead light
+  function sailboat(shade, unit, L, N, gray) {
+    const bx = boat.u * W, by = WATER * H, s = unit * 0.018;
+    ctx.fillStyle = rgba(shade(0.5));
+    ctx.beginPath();
+    ctx.moveTo(bx - s * 0.6, by - s * 0.14); ctx.lineTo(bx + s * 0.6, by - s * 0.14); ctx.lineTo(bx + s * 0.42, by + 1); ctx.lineTo(bx - s * 0.42, by + 1); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = rgba(mix(shade(0.5), [255, 255, 255], 0.55 * L * (1 - gray * 0.5)));
+    ctx.beginPath();
+    ctx.moveTo(bx, by - s * 1.3); ctx.lineTo(bx + s * 0.5, by - s * 0.22); ctx.lineTo(bx, by - s * 0.22); ctx.closePath();
+    ctx.moveTo(bx - s * 0.07, by - s * 1.1); ctx.lineTo(bx - s * 0.07, by - s * 0.22); ctx.lineTo(bx - s * 0.46, by - s * 0.22); ctx.closePath();
+    ctx.fill();
+    if (N > 0.3) { ctx.fillStyle = rgba([255, 214, 150], N * 0.9); ctx.beginPath(); ctx.arc(bx, by - s * 1.32, 1.3, 0, TAU); ctx.fill(); }
+  }
+
+  function render(h, dt, T, now, ms) {
     const elev = elevOf(h);
     const L = smooth(-0.12, 0.3, elev);
     const N = 1 - smooth(-0.3, 0.02, elev);
     isNight = N > 0.6;
     const overcast = smooth(0.35, 1, wx.cover) * 0.72;
     const sky = sampleSky(h).map(c => { const y = lum(c) * 255 * 0.62; return mix(c, [y, y, y * 1.06], overcast); });
-    const fl = reduce ? 0 : flash;
     const horizon = H * HORIZON;
 
-    // sky
-    const sg = ctx.createLinearGradient(0, 0, 0, H);
-    sg.addColorStop(0, rgba(sky[0])); sg.addColorStop(0.55, rgba(sky[1])); sg.addColorStop(0.86, rgba(sky[2])); sg.addColorStop(1, rgba(sky[2]));
-    ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
-
-    // stars
-    const starVis = N * (1 - smooth(0.2, 0.85, wx.cover));
-    if (starVis > 0.01) {
-      for (const s of stars) {
-        const tw = reduce ? 0.85 : 0.55 + 0.45 * Math.sin(T * s.tw + s.ph);
-        ctx.fillStyle = rgba(s.c, starVis * tw * (s.r > 1.2 ? 1 : 0.8));
-        const x = s.x * W, y = s.y * H;
-        if (s.r < 1) ctx.fillRect(x, y, s.r * 1.6, s.r * 1.6);
-        else { ctx.beginPath(); ctx.arc(x, y, s.r, 0, TAU); ctx.fill(); }
-      }
-      if (!reduce && starVis > 0.7 && Math.random() < dt / 6) {
-        const dir = Math.random() < 0.5 ? -1 : 1;
-        shooters.push({ x: rand(0.1, 0.9) * W, y: rand(0.05, 0.4) * H, vx: dir * rand(500, 800), vy: rand(180, 320), life: 0, max: rand(0.5, 0.9) });
-      }
-      for (let i = shooters.length - 1; i >= 0; i--) {
-        const s = shooters[i];
-        s.life += dt;
-        if (s.life > s.max) { shooters.splice(i, 1); continue; }
-        s.x += s.vx * dt; s.y += s.vy * dt;
-        const a = Math.sin(Math.PI * s.life / s.max) * starVis;
-        const sp = Math.hypot(s.vx, s.vy), tx = s.x - s.vx / sp * 90, ty = s.y - s.vy / sp * 90;
-        const g = ctx.createLinearGradient(s.x, s.y, tx, ty);
-        g.addColorStop(0, `rgba(255,255,255,${a.toFixed(2)})`); g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.strokeStyle = g; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(tx, ty); ctx.stroke();
-      }
-    }
-
+    // First, the day itself: where the sun and moon stand, what colour the clouds are, whether
+    // there are sunbeams or a rainbow. Whoever draws the sky starts from this.
     let light = { angle: 180, c: 'rgba(0,0,0,0)' };
-    let sunAt = null, moonAt = null; // for the glitter on the lake
+    let sunAt = null, moonAt = null;
     const hide = smooth(0.3, 0.95, wx.cover);
 
-    // moon
     const mh = h < 12 ? h + 24 : h;
     const m = (mh - 19.3) / (29.2 - 19.3), me = Math.sin(Math.PI * m);
-    if (m > -0.05 && m < 1.05 && me > -0.2 && moonSprite) {
+    if (m > -0.05 && m < 1.05 && me > -0.2) {
       const mA = (1 - L * 0.85) * (1 - hide * 0.9);
       if (mA > 0.02) {
         const mx = W * (0.08 + 0.84 * m), my = horizon - me * (horizon - H * 0.16);
+        moonAt = { x: mx, y: my, a: mA * N, v: mA, R: moonR };
+        if (L < 0.05) light = { angle: lerp(90, 270, clamp(mx / W, 0, 1)), c: rgba([205, 215, 255], 0.16 * mA * N) };
+      }
+    }
+    if (elev > -0.2) {
+      const p = sunP(h);
+      const sx = W * (0.06 + 0.88 * p), sy = horizon - elev * (horizon - H * 0.14);
+      const hi = smooth(0, 0.45, elev);
+      const core = mix([255, 146, 84], [255, 247, 222], hi);
+      const vis = 1 - hide * 0.92;
+      sunAt = { x: sx, y: sy, c: core, a: vis, hi, R: clamp(Math.min(W, H) * 0.04, 20, 44) };
+      if (L > 0.02) light = { angle: lerp(90, 270, clamp(sx / W, 0, 1)), c: rgba(core, 0.3 * L * vis) };
+    }
+
+    const deck = smooth(0.45, 1, wx.cover);
+    const gray = clamp(smooth(0.4, 1, wx.cover) * 0.65 + wx.storm * 0.35, 0, 1);
+    const stormC = mix([126, 134, 148], [28, 32, 44], N);
+    const warm = clamp(1 - Math.abs(elev - 0.06) / 0.24, 0, 1) * (1 - N);
+    let cLit = mix(mix([255, 255, 255], [255, 190, 160], warm), [70, 78, 112], N);
+    cLit = mix(cLit, stormC, gray);
+    const cShade = mix(cLit, mix(sky[1], [20, 24, 40], 0.55), 0.38);
+
+    // crepuscular rays: a low sun behind broken cloud throws beams across the sky
+    const rays = sunAt ? smooth(0.2, 0.5, wx.cover) * (1 - smooth(0.85, 1, wx.cover)) * (1 - smooth(0.25, 0.55, elev)) * smooth(-0.04, 0.04, elev) * (1 - wx.storm * 0.6) : 0;
+
+    // a rainbow, when the sun comes back out while the air is still wet. The air dries slowly, so
+    // it lingers for a while after the rain moves on. It stands opposite the sun, and it's tallest
+    // when the sun is low.
+    wet += (wx.rain - wet) * (1 - Math.exp(-dt / (wx.rain > wet ? 2 : 40)));
+    const bow = sunAt ? smooth(0.1, 0.4, wet) * (1 - smooth(0.3, 0.7, wx.rain)) * sunAt.a * smooth(0.02, 0.12, elev) * (1 - smooth(0.6, 0.8, elev)) : 0;
+    const bowAt = sunAt ? { x: W - sunAt.x, y: horizon + elev * H * 0.45, R: H * 0.6 } : null;
+
+    // Hand the day to the world, if there is one. The first time it draws, the painted sky fades
+    // out over it; if it ever stops, the painting is simply back.
+    const live = !!world && !world.dead && world.draw({
+      W, H, horizon: HORIZON, shore: SHORE, reduce,
+      zen: sky[0], mid: sky[1], hor: sky[2], lit: cLit, shade: cShade,
+      sun: sunAt, moon: moonAt, L, N, elev,
+      cover: wx.cover, rain: wx.rain, storm: wx.storm, wind: wx.wind,
+      rays, bow, bowAt,
+    }, dt, now, ms);
+    three = live ? Math.min(1, three + dt / 0.9) : 0;
+    worldLive = live;
+    const shown = three * three * (3 - 2 * three);
+    // where it worked last time, give it a moment to arrive before painting anything
+    const waiting = !painted && !!world && !world.dead && !world.ready && world.expected && T < 0.7;
+    const paint = shown < 1 && !waiting;
+    if (world && !world.dead) {
+      // under a painted sky it can simply be there; otherwise it fades up out of the page's own colour
+      const o = painted ? (live ? '1' : '0') : String(Math.round(shown * 100) / 100);
+      if (world.cv.style.opacity !== o) world.cv.style.opacity = o;
+    }
+    const fl = reduce ? 0 : live ? world.flash : flash;
+    const starVis = N * (1 - smooth(0.2, 0.85, wx.cover));
+
+    if (paint) {
+      painted = true;
+
+      // sky
+      const sg = ctx.createLinearGradient(0, 0, 0, H);
+      sg.addColorStop(0, rgba(sky[0])); sg.addColorStop(0.55, rgba(sky[1])); sg.addColorStop(0.86, rgba(sky[2])); sg.addColorStop(1, rgba(sky[2]));
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
+
+      // stars
+      if (starVis > 0.01) {
+        for (const s of stars) {
+          const tw = reduce ? 0.85 : 0.55 + 0.45 * Math.sin(T * s.tw + s.ph);
+          ctx.fillStyle = rgba(s.c, starVis * tw * (s.r > 1.2 ? 1 : 0.8));
+          const x = s.x * W, y = s.y * H;
+          if (s.r < 1) ctx.fillRect(x, y, s.r * 1.6, s.r * 1.6);
+          else { ctx.beginPath(); ctx.arc(x, y, s.r, 0, TAU); ctx.fill(); }
+        }
+        shootingStars(starVis, dt);
+      }
+
+      // moon
+      if (moonAt && moonSprite) {
+        const { x: mx, y: my, v: mA } = moonAt;
         const gR = moonR * 5;
         const g = ctx.createRadialGradient(mx, my, moonR * 0.8, mx, my, gR);
         g.addColorStop(0, `rgba(215,222,255,${(0.22 * mA).toFixed(2)})`); g.addColorStop(1, 'rgba(215,222,255,0)');
@@ -697,126 +797,110 @@ void main() {
         ctx.globalAlpha = mA;
         ctx.drawImage(moonSprite, mx - moonR - 2, my - moonR - 2, moonR * 2 + 4, moonR * 2 + 4);
         ctx.globalAlpha = 1;
-        moonAt = { x: mx, y: my, a: mA * N };
-        if (L < 0.05) light = { angle: lerp(90, 270, clamp(mx / W, 0, 1)), c: rgba([205, 215, 255], 0.16 * mA * N) };
       }
-    }
 
-    // sun
-    if (elev > -0.2) {
-      const p = sunP(h);
-      const sx = W * (0.06 + 0.88 * p), sy = horizon - elev * (horizon - H * 0.14);
-      const R = clamp(Math.min(W, H) * 0.04, 20, 44);
-      const hi = smooth(0, 0.45, elev);
-      const core = mix([255, 146, 84], [255, 247, 222], hi);
-      const vis = 1 - hide * 0.92;
-      const gR = R * lerp(7, 4.5, hi);
-      const g = ctx.createRadialGradient(sx, sy, R * 0.6, sx, sy, gR);
-      g.addColorStop(0, rgba(core, 0.5 * vis)); g.addColorStop(0.35, rgba(core, 0.16 * vis)); g.addColorStop(1, rgba(core, 0));
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, gR, 0, TAU); ctx.fill();
-      ctx.fillStyle = rgba(core, vis); ctx.beginPath(); ctx.arc(sx, sy, R, 0, TAU); ctx.fill();
-      sunAt = { x: sx, y: sy, c: core, a: vis, hi };
-      if (L > 0.02) light = { angle: lerp(90, 270, clamp(sx / W, 0, 1)), c: rgba(core, 0.3 * L * vis) };
-    }
+      // sun
+      if (sunAt) {
+        const { x: sx, y: sy, c: core, a: vis, hi, R } = sunAt;
+        const gR = R * lerp(7, 4.5, hi);
+        const g = ctx.createRadialGradient(sx, sy, R * 0.6, sx, sy, gR);
+        g.addColorStop(0, rgba(core, 0.5 * vis)); g.addColorStop(0.35, rgba(core, 0.16 * vis)); g.addColorStop(1, rgba(core, 0));
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, gR, 0, TAU); ctx.fill();
+        ctx.fillStyle = rgba(core, vis); ctx.beginPath(); ctx.arc(sx, sy, R, 0, TAU); ctx.fill();
+      }
 
-    // overcast deck
-    const deck = smooth(0.45, 1, wx.cover);
-    const gray = clamp(smooth(0.4, 1, wx.cover) * 0.65 + wx.storm * 0.35, 0, 1);
-    const stormC = mix([126, 134, 148], [28, 32, 44], N);
-    if (deck > 0.01) {
-      const dc = mix([96, 104, 120], [14, 16, 26], N);
-      const dg = ctx.createLinearGradient(0, 0, 0, H * 0.7);
-      dg.addColorStop(0, rgba(dc, 0.85 * deck)); dg.addColorStop(1, rgba(dc, 0));
-      ctx.fillStyle = dg; ctx.fillRect(0, 0, W, H * 0.7);
-    }
+      // overcast deck
+      if (deck > 0.01) {
+        const dc = mix([96, 104, 120], [14, 16, 26], N);
+        const dg = ctx.createLinearGradient(0, 0, 0, H * 0.7);
+        dg.addColorStop(0, rgba(dc, 0.85 * deck)); dg.addColorStop(1, rgba(dc, 0));
+        ctx.fillStyle = dg; ctx.fillRect(0, 0, W, H * 0.7);
+      }
 
-    // clouds
-    const warm = clamp(1 - Math.abs(elev - 0.06) / 0.24, 0, 1) * (1 - N);
-    let cLit = mix(mix([255, 255, 255], [255, 190, 160], warm), [70, 78, 112], N);
-    cLit = mix(cLit, stormC, gray);
-    let cShade = mix(cLit, mix(sky[1], [20, 24, 40], 0.55), 0.38);
-    if (fl > 0) { cLit = mix(cLit, [235, 240, 255], fl * 0.6); cShade = mix(cShade, [200, 210, 240], fl * 0.5); }
-    const cA = lerp(0.95, 0.8, N);
-    const drift = (1 + wx.wind * 3) * (reduce ? 0.4 : 1);
-    if (cloudGL && !cloudGL.gl.isContextLost()) shaderClouds(cLit, cShade, cA, drift, L > 0.05 ? sunAt : null, moonAt, dt);
-    else {
-      const scaleBase = clamp(W / 1100, 0.55, 1.25);
-      const coverVis = 0.22 + 0.78 * wx.cover;
-      for (const c of clouds) {
-        c.x += c.v * drift * dt / W;
-        if (c.x > 1.35) { c.x = -0.35 - Math.random() * 0.15; c.y = 0.05 + Math.random() * 0.5; }
-        const vis = smooth(c.th - 0.08, c.th + 0.12, coverVis);
-        if (vis < 0.01) continue;
-        const s = c.s * scaleBase * (1 + wx.storm * 0.25);
-        const cx = c.x * W, cy = c.y * H;
-        for (const p of c.puffs) {
-          const x = cx + p.dx * s, y = cy + p.dy * s, r = p.r * s;
-          const col = mix(cLit, cShade, clamp((p.dy + 20) / 50, 0, 1));
-          const g = ctx.createRadialGradient(x, y, r * 0.15, x, y, r);
-          g.addColorStop(0, rgba(col, vis * cA)); g.addColorStop(0.55, rgba(col, vis * cA * 0.8)); g.addColorStop(1, rgba(col, 0));
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      // clouds
+      let pLit = cLit, pShade = cShade;
+      if (fl > 0) { pLit = mix(pLit, [235, 240, 255], fl * 0.6); pShade = mix(pShade, [200, 210, 240], fl * 0.5); }
+      const cA = lerp(0.95, 0.8, N);
+      const drift = (1 + wx.wind * 3) * (reduce ? 0.4 : 1);
+      const cg = paintedClouds();
+      if (cg && !cg.gl.isContextLost()) shaderClouds(pLit, pShade, cA, drift, L > 0.05 ? sunAt : null, moonAt, dt);
+      else {
+        const scaleBase = clamp(W / 1100, 0.55, 1.25);
+        const coverVis = 0.22 + 0.78 * wx.cover;
+        for (const c of clouds) {
+          c.x += c.v * drift * dt / W;
+          if (c.x > 1.35) { c.x = -0.35 - Math.random() * 0.15; c.y = 0.05 + Math.random() * 0.5; }
+          const vis = smooth(c.th - 0.08, c.th + 0.12, coverVis);
+          if (vis < 0.01) continue;
+          const s = c.s * scaleBase * (1 + wx.storm * 0.25);
+          const cx = c.x * W, cy = c.y * H;
+          for (const p of c.puffs) {
+            const x = cx + p.dx * s, y = cy + p.dy * s, r = p.r * s;
+            const col = mix(pLit, pShade, clamp((p.dy + 20) / 50, 0, 1));
+            const g = ctx.createRadialGradient(x, y, r * 0.15, x, y, r);
+            g.addColorStop(0, rgba(col, vis * cA)); g.addColorStop(0.55, rgba(col, vis * cA * 0.8)); g.addColorStop(1, rgba(col, 0));
+            ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+          }
         }
       }
-    }
 
-    // lightning
-    if (bolt && !reduce) {
-      ctx.save();
-      ctx.globalAlpha = clamp(bolt.life / 0.22, 0, 1);
-      ctx.strokeStyle = '#f4f7ff'; ctx.shadowColor = 'rgba(170,190,255,.95)'; ctx.shadowBlur = 16;
-      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      ctx.lineWidth = 2.4; strokePts(bolt.pts);
-      ctx.lineWidth = 1.2; bolt.branches.forEach(strokePts);
-      ctx.restore();
-    }
-    if (fl > 0.01) { ctx.fillStyle = rgba([225, 232, 255], fl * 0.22); ctx.fillRect(0, 0, W, H); }
-
-    // crepuscular rays: a low sun behind broken cloud throws beams across the sky
-    const rays = sunAt ? smooth(0.2, 0.5, wx.cover) * (1 - smooth(0.85, 1, wx.cover)) * (1 - smooth(0.25, 0.55, elev)) * smooth(-0.04, 0.04, elev) * (1 - wx.storm * 0.6) : 0;
-    if (rays > 0.02) {
-      const reach = Math.hypot(W, H);
-      ctx.save();
-      ctx.beginPath(); ctx.rect(0, 0, W, horizon + 2); ctx.clip();
-      ctx.globalCompositeOperation = 'screen';
-      const g = ctx.createRadialGradient(sunAt.x, sunAt.y, 0, sunAt.x, sunAt.y, reach);
-      g.addColorStop(0, rgba(sunAt.c, 0)); g.addColorStop(0.05, rgba(sunAt.c, 0.13 * rays));
-      g.addColorStop(0.2, rgba(sunAt.c, 0.06 * rays)); g.addColorStop(0.45, rgba(sunAt.c, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      for (const b of beams) {
-        const a = b.a + (reduce ? 0 : Math.sin(T * 0.05 + b.ph) * 0.03), w = b.w * (0.6 + 0.4 * Math.sin(T * 0.3 + b.ph * 2));
-        ctx.moveTo(sunAt.x, sunAt.y);
-        ctx.lineTo(sunAt.x + Math.cos(a - w) * reach, sunAt.y + Math.sin(a - w) * reach);
-        ctx.lineTo(sunAt.x + Math.cos(a + w) * reach, sunAt.y + Math.sin(a + w) * reach);
-        ctx.closePath();
+      // lightning
+      if (bolt && !reduce) {
+        ctx.save();
+        ctx.globalAlpha = clamp(bolt.life / 0.22, 0, 1);
+        ctx.strokeStyle = '#f4f7ff'; ctx.shadowColor = 'rgba(170,190,255,.95)'; ctx.shadowBlur = 16;
+        ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.lineWidth = 2.4; strokePts(bolt.pts);
+        ctx.lineWidth = 1.2; bolt.branches.forEach(strokePts);
+        ctx.restore();
       }
-      ctx.fill();
-      ctx.restore();
-    }
+      if (fl > 0.01) { ctx.fillStyle = rgba([225, 232, 255], fl * 0.22); ctx.fillRect(0, 0, W, H); }
 
-    // a rainbow, when the sun comes back out while the air is still wet. The air dries slowly, so
-    // it lingers for a while after the rain moves on. It stands opposite the sun, and it's tallest
-    // when the sun is low.
-    wet += (wx.rain - wet) * (1 - Math.exp(-dt / (wx.rain > wet ? 2 : 40)));
-    const bow = sunAt ? smooth(0.1, 0.4, wet) * (1 - smooth(0.3, 0.7, wx.rain)) * sunAt.a * smooth(0.02, 0.12, elev) * (1 - smooth(0.6, 0.8, elev)) : 0;
-    if (bow > 0.02) {
-      const cx = W - sunAt.x, cy = horizon + elev * H * 0.45, R = H * 0.6;
-      const band = (r0, r1, cols, a) => {
-        const g = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
-        cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), rgba(c, i === 0 || i === cols.length - 1 ? 0 : a)));
+      // the sunbeams
+      if (rays > 0.02) {
+        const reach = Math.hypot(W, H);
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, W, horizon + 2); ctx.clip();
+        ctx.globalCompositeOperation = 'screen';
+        const g = ctx.createRadialGradient(sunAt.x, sunAt.y, 0, sunAt.x, sunAt.y, reach);
+        g.addColorStop(0, rgba(sunAt.c, 0)); g.addColorStop(0.05, rgba(sunAt.c, 0.13 * rays));
+        g.addColorStop(0.2, rgba(sunAt.c, 0.06 * rays)); g.addColorStop(0.45, rgba(sunAt.c, 0));
         ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(cx, cy, r1, 0, TAU); ctx.arc(cx, cy, r0, 0, TAU, true); ctx.fill();
-      };
-      const spectrum = [[130, 70, 210], [130, 70, 210], [70, 110, 255], [60, 200, 120], [255, 232, 80], [255, 150, 50], [235, 60, 55], [235, 60, 55]];
-      ctx.save();
-      ctx.beginPath(); ctx.rect(0, 0, W, horizon); ctx.clip();
-      ctx.globalCompositeOperation = 'screen';
-      band(R * 0.93, R, spectrum, 0.42 * bow);                    // violet inside, red outside
-      band(R * 1.2, R * 1.3, [...spectrum].reverse(), 0.14 * bow); // the fainter second bow, colors flipped
-      const inner = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 0.93); // the sky inside a bow is brighter
-      inner.addColorStop(0, rgba([255, 255, 255], 0)); inner.addColorStop(1, rgba([255, 255, 255], 0.07 * bow));
-      ctx.fillStyle = inner; ctx.beginPath(); ctx.arc(cx, cy, R * 0.93, 0, TAU); ctx.fill();
-      ctx.restore();
+        ctx.beginPath();
+        for (const b of beams) {
+          const a = b.a + (reduce ? 0 : Math.sin(T * 0.05 + b.ph) * 0.03), w = b.w * (0.6 + 0.4 * Math.sin(T * 0.3 + b.ph * 2));
+          ctx.moveTo(sunAt.x, sunAt.y);
+          ctx.lineTo(sunAt.x + Math.cos(a - w) * reach, sunAt.y + Math.sin(a - w) * reach);
+          ctx.lineTo(sunAt.x + Math.cos(a + w) * reach, sunAt.y + Math.sin(a + w) * reach);
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // the rainbow
+      if (bow > 0.02) {
+        const { x: cx, y: cy, R } = bowAt;
+        const band = (r0, r1, cols, a) => {
+          const g = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+          cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), rgba(c, i === 0 || i === cols.length - 1 ? 0 : a)));
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(cx, cy, r1, 0, TAU); ctx.arc(cx, cy, r0, 0, TAU, true); ctx.fill();
+        };
+        const spectrum = [[130, 70, 210], [130, 70, 210], [70, 110, 255], [60, 200, 120], [255, 232, 80], [255, 150, 50], [235, 60, 55], [235, 60, 55]];
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, W, horizon); ctx.clip();
+        ctx.globalCompositeOperation = 'screen';
+        band(R * 0.93, R, spectrum, 0.42 * bow);                    // violet inside, red outside
+        band(R * 1.2, R * 1.3, [...spectrum].reverse(), 0.14 * bow); // the fainter second bow, colors flipped
+        const inner = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 0.93); // the sky inside a bow is brighter
+        inner.addColorStop(0, rgba([255, 255, 255], 0)); inner.addColorStop(1, rgba([255, 255, 255], 0.07 * bow));
+        ctx.fillStyle = inner; ctx.beginPath(); ctx.arc(cx, cy, R * 0.93, 0, TAU); ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      ctx.clearRect(0, 0, W, H);
+      if (starVis > 0.01) shootingStars(starVis, dt);
     }
 
     // the beach: the sea, surf on the sand, the dune in front, and palms
@@ -826,25 +910,19 @@ void main() {
     const shade = t => { const col = mix(sky[2], base, t); return fl > 0 ? mix(col, [150, 160, 190], fl * 0.25) : col; };
     const bend = (wx.wind * 0.9 + wx.storm * 0.5) * (reduce ? 0.5 : 1) + (reduce ? 0 : Math.sin(T * 0.7) * 0.05);
 
-    // a sailboat working along the horizon, drawn before the water so it shows in the reflection;
-    // after dark, just its masthead light
     boat.u += 0.003 * (0.5 + wx.wind) * dt * (reduce ? 0.3 : 1);
     if (boat.u > 1.08) boat.u = -0.08;
-    {
-      const bx = boat.u * W, by = WATER * H, s = unit * 0.018;
-      ctx.fillStyle = rgba(shade(0.5));
-      ctx.beginPath();
-      ctx.moveTo(bx - s * 0.6, by - s * 0.14); ctx.lineTo(bx + s * 0.6, by - s * 0.14); ctx.lineTo(bx + s * 0.42, by + 1); ctx.lineTo(bx - s * 0.42, by + 1); ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = rgba(mix(shade(0.5), [255, 255, 255], 0.55 * L * (1 - gray * 0.5)));
-      ctx.beginPath();
-      ctx.moveTo(bx, by - s * 1.3); ctx.lineTo(bx + s * 0.5, by - s * 0.22); ctx.lineTo(bx, by - s * 0.22); ctx.closePath();
-      ctx.moveTo(bx - s * 0.07, by - s * 1.1); ctx.lineTo(bx - s * 0.07, by - s * 0.22); ctx.lineTo(bx - s * 0.46, by - s * 0.22); ctx.closePath();
-      ctx.fill();
-      if (N > 0.3) { ctx.fillStyle = rgba([255, 214, 150], N * 0.9); ctx.beginPath(); ctx.arc(bx, by - s * 1.32, 1.3, 0, TAU); ctx.fill(); }
+    if (paint) {
+      sailboat(shade, unit, L, N, gray); // before the water, so it shows in the reflection
+      drawLake(sky, L, N, gray, sunAt, moonAt, dt, T);
+      if (shown > 0) { // thin the painted sky and sea out, and let the world through
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = `rgba(0,0,0,${shown.toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over';
+      }
     }
-
-    drawLake(sky, L, N, gray, sunAt, moonAt, dt, T);
+    if (!paint || shown > 0) sailboat(shade, unit, L, N, gray);
 
     // now and then, pelicans gliding low over the water in daylight
     if (!flock) {
@@ -867,12 +945,13 @@ void main() {
     }
 
     // surf: breakers rolling in to the sand, bigger when the wind is up
+    // (painted ones, that is: the world's sea breaks on the sand by itself)
     const surf = 0.3 + 0.7 * smooth(0.1, 0.9, wx.wind);
     const foam = mix([255, 255, 255], sky[1], 0.2);
     ctx.lineCap = 'round';
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < 3 && shown < 1; k++) {
       const p = ((reduce ? 0.3 : T * (0.06 + wx.wind * 0.05)) + k / 3) % 1; // 0 far out, 1 on the sand
-      ctx.strokeStyle = rgba(foam, Math.sin(p * Math.PI) * surf * (0.3 + 0.4 * L + 0.15 * N));
+      ctx.strokeStyle = rgba(foam, Math.sin(p * Math.PI) * surf * (0.3 + 0.4 * L + 0.15 * N) * (1 - shown));
       ctx.lineWidth = (0.8 + surf * 2.2) * (0.5 + p);
       ctx.beginPath();
       let on = false;
@@ -950,9 +1029,10 @@ void main() {
       ctx.globalAlpha = 1;
     }
 
-    // rain
-    const nDrops = Math.floor(drops.length * wx.rain * (reduce ? 0.5 : 1));
+    // rain (the world brings its own, so this goes as the painted sky does)
+    const nDrops = paint ? Math.floor(drops.length * wx.rain * (reduce ? 0.5 : 1)) : 0;
     if (nDrops > 0) {
+      ctx.globalAlpha = 1 - shown;
       ctx.fillStyle = rgba(mix(sky[2], [128, 136, 150], 0.5), 0.1 * wx.rain);
       ctx.fillRect(0, 0, W, H);
       const slant = 0.1 + wx.wind * 0.28, sp = reduce ? 0.35 : 1, stretch = 1 + wx.storm * 0.5;
@@ -973,6 +1053,7 @@ void main() {
         ctx.lineWidth = pass ? 1.3 : 0.8;
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
 
     applyTheme(h, sky, L, light, dt);
@@ -987,7 +1068,8 @@ void main() {
     canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.imageSmoothingQuality = 'high'; // the cloud layer is drawn small and scaled up
-    if (cloudGL) { cloudGL.c.width = Math.round(clamp(W * 0.4, 160, 560)); cloudGL.c.height = Math.round(cloudGL.c.width * H * CLOUD_SPAN / W); }
+    sizeCloudGL();
+    if (world) world.resize();
     if (!refl) { refl = document.createElement('canvas'); reflCtx = refl.getContext('2d'); }
     refl.width = canvas.width; refl.height = Math.ceil(H * (1 - WATER) * DPR);
     buildMoon(); buildDrops();
@@ -1005,13 +1087,15 @@ void main() {
   let hour = targetHour(), last = performance.now(), T = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    let dt = (now - last) / 1000;
-    if (coarse && dt < 0.026) return; // ~38fps on phones to save battery
+    const ms = now - last;
+    let dt = ms / 1000;
+    // the world is drawn 30 times a second, which is plenty for it; the painting ~38 on phones, to save battery
+    if (dt < (worldLive ? 0.031 : coarse ? 0.026 : 0)) return;
     last = now; dt = Math.min(dt, 0.05); T += dt;
     hour += (targetHour() - hour) * (1 - Math.exp(-dt * (reduce ? 12 : 5)));
     stepWeather(dt);
     stepLightning(dt);
-    if (W && H) render(hour, dt, T);
+    if (W && H) render(hour, dt, T, now, ms);
     updateHud(hour);
   }
   requestAnimationFrame(frame);

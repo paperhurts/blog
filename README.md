@@ -90,10 +90,24 @@ The blog took over paperhurts.com on 2026-09-25. The reader's landing page, whic
 
 paperhurts.com's DNS lives in Cloudflare. Its four A records point at GitHub Pages and must stay **DNS only**; if they're proxied, GitHub can't renew the certificate.
 
+## The sky in three dimensions
+
+Where WebGL is available, the sky and the sea aren't painted: `src/world.js` works them out, the way Aloft and Ambiance's Storm at Sea do. For every pixel a ray leaves a point on the dune and is followed until it meets the sea or the weather. It is one fragment shader, with no models and no textures but a 256 × 256 table of random numbers.
+
+- **The sea is a sum of nine wave trains**, each moving at the speed a wave of that length really moves at. It gets rougher with the wind, shows sand through the shallows, and carries the sun or the moon across it.
+- **Clouds have depth.** They're lit from where the sun or moon stands, bright where they're thin and dark where they're thick. Lightning is a light inside the cloud some distance off, and a near strike shows the stroke.
+- **The colours are still the blog's.** `sky.js` hands over the palette it paints with (and sets the page's ink by), run backwards through the shader's tone curve, so text on the sky reads the same either way. It also decides where the sun and moon sit on the screen; the world turns those into directions.
+- **The beach stays painted.** Sand, dune, palms, pelicans, the sailboat and the fireflies are drawn on the 2D canvas, over the world.
+- **It is drawn small and enlarged.** How small depends on the device: the size is steered to keep the graphics chip working about a fifth of the time, 30 frames a second at most. Because the eye never moves, the sky is built up over several frames, which is what makes the clouds smooth. Stars, the sun and moon, lightning and rain are drawn at full size.
+- **The painting is still there.** Until the shaders are built, and wherever WebGL is missing or the device can't keep up, the page shows the painted sky it always had. A device that couldn't keep up isn't asked again for three days.
+
+Add `?gl=off` to any address to see the painting, or `?gl=on` to try the world on a device that gave up on it.
+
 ## What's where
 
 - `build.mjs`: the generator and dev server. Reads posts, renders markdown, writes pages, archive, feed, and 404.
-- `src/sky.js`: the sky. Maps scroll position to time of day, runs the weather, and sets the page's colors from the light.
+- `src/sky.js`: the sky. Maps scroll position to time of day, runs the weather, sets the page's colors from the light, and paints the day on a 2D canvas.
+- `src/world.js`: the same day in three dimensions, where the graphics chip is up to it (see below).
 - `src/style.css`: all styles.
 - `src/markdown.js`: the markdown rules (wikilinks, demo embeds, headings shifted down a level), shared by the build and the composer's preview. The build publishes it to `/assets/` along with marked's browser build and `posts.json`.
 - The weather picker is `stepWeather()` in `src/sky.js`. Swap its random choice for real conditions and the sky follows the actual weather.

@@ -4,7 +4,7 @@
 //   npm run build   writes the site to dist/
 //   npm run dev     builds with drafts, watches for changes, serves on http://localhost:4321
 //
-// Everything the site does is in this file, src/sky.js, and src/style.css.
+// Everything the site does is in this file, src/sky.js, src/world.js, and src/style.css.
 
 import fs from 'node:fs/promises';
 import { watch } from 'node:fs';
@@ -199,8 +199,10 @@ async function build({ drafts = false, dev = false } = {}) {
   /* assets */
   const css = await fs.readFile(P('src', 'style.css'), 'utf8');
   const js = await fs.readFile(P('src', 'sky.js'), 'utf8');
+  const world = await fs.readFile(P('src', 'world.js'), 'utf8');
   const cssHref = `${url('/assets/style.css')}?v=${hash(css)}`;
   const jsHref = `${url('/assets/sky.js')}?v=${hash(js)}`;
+  const worldHref = `${url('/assets/world.js')}?v=${hash(world)}`;
 
 
 
@@ -231,6 +233,7 @@ ${description ? `<meta name="description" content="${esc(description)}">\n` : ''
 <main class="page">
 ${body}
 </main>${body.includes('class="demo"') ? `\n<script>(${fitDemos})(document);</script>` : ''}
+<script src="${worldHref}" defer></script>
 <script src="${jsHref}" defer></script>${dev ? `\n<script>new EventSource('/__reload').onmessage = () => location.reload();</script>` : ''}
 </body>
 </html>
@@ -298,6 +301,7 @@ ${stream}<footer class="night col" data-hour="${hourAttr(night)}">
 
   await write('assets/style.css', css);
   await write('assets/sky.js', js);
+  await write('assets/world.js', world);
   // the composer at /write/ previews with the same markdown rules, and needs the posts to resolve [[links]]
   await write('assets/markdown.js', await fs.readFile(P('src', 'markdown.js'), 'utf8'));
   const markedEsm = await fs.readFile(P('node_modules', 'marked', 'lib', 'marked.esm.js'), 'utf8');
