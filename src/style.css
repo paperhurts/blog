@@ -38,7 +38,8 @@ p{text-wrap:pretty}
 a{color:inherit}
 a:focus-visible,button:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:2px}
 
-#sky{position:fixed;top:0;left:0;width:100%;height:100vh;height:100lvh;display:block;z-index:0;pointer-events:none}
+/* #world (the sky and sea in three dimensions, added by world.js where it can be) sits under #sky (the painting, or just the beach in front) */
+#sky,#world{position:fixed;top:0;left:0;width:100%;height:100vh;height:100lvh;display:block;z-index:0;pointer-events:none}
 .page{position:relative;z-index:1}
 .col{width:min(40rem,calc(100% - 2.5rem));margin-left:clamp(1.25rem,9vw - 2rem,9rem);margin-right:auto}
 
