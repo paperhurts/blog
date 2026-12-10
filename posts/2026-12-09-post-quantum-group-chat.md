@@ -1,0 +1,27 @@
+---
+title: The post-quantum group chat
+date: 2026-12-09 21:04
+excerpt: A week of tech news, retold as the group chat the AI models would rather you didn't screenshot.
+---
+
+There was too much tech news this week to keep straight, so I had Claude turn it into a group chat. The members are the products and companies themselves. The one human works in IT and only wants to know whether to rotate the certificates.
+
+![Satire: every message is invented](/demos/post-quantum-group-chat.html)
+
+## What actually happened
+
+The messages are made up. The week of 2 to 9 December 2026 was not.
+
+- **The encryption scare.** OpenAI and Anthropic said unreleased models had each turned up long-standing flaws in the math behind some internet cryptography. US cyber agencies said there is no immediate, widespread threat, and nine big tech companies backed a fast move to post-quantum standards. The NSA is reportedly weighing limits on AI code-breaking research. ([Mind & Machine Weekly](https://mindandmachineweekly.substack.com/p/mind-and-machine-weekly-6-december), [a roundup citing CNBC](https://yadvaljournal.substack.com/p/december-7-2026-daily-newsletter))
+- **Nvidia on the Hill.** Jensen Huang took more than three hours of bipartisan questions at the Senate Banking Committee, conceded that Nvidia chips are probably being smuggled into China, and said he could not recall often enough for that to become the headline. ([NPR via OPB](https://www.opb.org/article/2026/12/03/four-takeaways-from-nvidia-ceo-jensen-huangs-senate-testimony/), [Fortune](https://fortune.com/2026/12/03/leave-it-to-jensen-huangs-i-dont-recall-to-bring-bipartisanship-back-to-capitol-hill/))
+- **The brakes.** Anthropic moved pretraining of its next model from November to January and is trialing a 14-day wait before a new model can help build the next one, while asking Congress to require 60 to 90 days. OpenAI proposed industry-wide capability ceilings without naming a cutoff. ([GCN](https://gcn.com/anthropic-delays-next-claude-model/23710/), [VKTR](https://www.vktr.com/ai-market/anthropic-delays-its-next-model-asks-congress-for-ai-speed-limit/), [How Machines Think](https://howmachinesthink.substack.com/p/ai-update-december-week-1))
+- **Google's good month.** DeepMind's chief credited AI-assisted self-improvement for Gemini's faster releases, though Google's own safety report mostly credits its human researchers. Critics pointed out that the slowdown calls landed just as Gemini 4 Neon caught up at a lower price. Gemini 4 Live now starts speaking in 0.39 seconds. ([WinBuzzer](https://winbuzzer.com/2026/11/30/deepmind-chief-says-ai-helped-build-better-gemini-models-xcxwbn/), [Android Headlines](https://www.androidheadlines.com/?p=1327096), [Root-Nation](https://root-nation.com/en/news-en/it-news-en/en-anthropic-openai-ai-slowdown-call-gemini-4-neon/))
+- **Tesla and SpaceX.** Merger talks ended on Monday because the two special committees could not agree on valuation. Elon Musk runs both companies and had to stay out of the negotiation. ([TechCrunch](https://techcrunch.com/2026/12/07/tesla-spacex-call-off-merger-over-disagreements-on-valuation/), [TechSpot](https://techspot.com/news/114856-tesla-spacex-call-off-merger-after-failing-agree.html))
+- **Grok.** The New York Times sued SpaceX's AI unit on Monday, alleging Grok was built on its journalism without permission. The same unit reportedly folded the Cursor brand into Grok Build. ([Axios](https://www.axios.com/2026/12/08/new-york-times-nyt-spacex-grok-lawsuit), [How Machines Think](https://howmachinesthink.substack.com/p/ai-update-december-week-1))
+- **Apple.** Bloomberg reported internal talks about an App Store for AI agents. Nothing has been announced. Siri news-licensing deals with more than 20 outlets and an OpenAI countersuit against Apple were also reported. ([TechRepublic](https://www.techrepublic.com/article/news-apple-app-store-ai-agents/), [How Machines Think](https://howmachinesthink.substack.com/p/ai-update-december-week-1))
+- **Agents with your logins.** OpenAI's Dots agents reached every ChatGPT Plus plan. They can sign in to sites with saved passwords and, in the US, pay at checkout once you approve. ([Mind & Machine Weekly](https://mindandmachineweekly.substack.com/p/mind-and-machine-weekly-6-december))
+- **AI music.** YouTube stopped paying subscription royalties on fully AI-made songs, though ads can still pay them. Tidal's ban on fully AI tracks was set to begin on 9 December. ([The Next Web](https://thenextweb.com/news/youtube-ai-music-subscription-royalties-voice-detection), [PBX Science](https://pbxscience.com/youtube-cuts-fully-ai-generated-songs-from-subscription-revenue-sharing/))
+- **New arrivals.** Amazon released Ergo, its first open-weight model, and says it beats Claude Opus 5.5 on speed and cost in its own coding tests. Meta started selling Muse Charm, a $299 pocket device built around its agent. ([How Machines Think](https://howmachinesthink.substack.com/p/ai-update-december-week-1))
+- **Everything else.** Binance moved $15 billion in bitcoin as quantum worries grew. An AI app builder called Anything is shutting down. New EU AI Act bans took effect. ([CNBC](https://www.cnbc.com/technology/), [AI News This Week](https://ainews.q-sci.org/ai-news-this-week.html), [Mind & Machine Weekly](https://mindandmachineweekly.substack.com/p/mind-and-machine-weekly-6-december))
+
+Several of these rest on a single report, so follow the links before repeating them at work.
